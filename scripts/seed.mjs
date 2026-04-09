@@ -1,26 +1,32 @@
 const DB = "https://teams-bot-demo-a1d97-default-rtdb.firebaseio.com";
 const now = Date.now();
 const h = (n) => now - n * 3600_000;
+const d = (n) => now - n * 86400_000;
+const fd = (n) => now + n * 86400_000;
 
 const entries = [
-  { title: "Acme Corp — Q2 expansion interest", client: "Acme Corp", industry: "Retail", summary: "CTO mentioned planning 3 new warehouses in APAC by Q3. Open to automation pitch.", fields: { contact: "John Park (CTO)", budget_hint: "$1.2M", next_step: "Follow up next week" }, visibility: "internal", createdAt: h(2), source: "memo", owner: "priya@demo.co" },
-  { title: "Globex — signed renewal", client: "Globex", industry: "Manufacturing", summary: "Renewed 2-year contract. Happy to be a public reference.", fields: { contract_value: "$480K/yr", reference_ok: "yes" }, visibility: "public", createdAt: h(24), source: "manual", owner: "raj@demo.co" },
-  { title: "Initech — internal politics", client: "Initech", industry: "Finance", summary: "VP of Ops is blocking the deal due to personal conflict with our champion. Do NOT share externally.", fields: { blocker: "VP Ops", champion: "Dir. Eng", risk: "high" }, visibility: "restricted", createdAt: h(5), source: "audio", owner: "maya@demo.co" },
-  { title: "Umbrella Health — pilot kickoff", client: "Umbrella Health", industry: "Healthcare", summary: "6-week pilot starts Monday. Success criteria: reduce intake time 30%.", fields: { start: "2026-04-13", kpi: "intake_time_-30%" }, visibility: "internal", createdAt: h(0.5), source: "teams" },
-  { title: "Stark Industries — case study published", client: "Stark Industries", industry: "Manufacturing", summary: "Joint case study live on our site. Share freely with prospects.", visibility: "public", createdAt: h(48), source: "manual" },
-  { title: "Wayne Enterprises — pricing leak concern", client: "Wayne Enterprises", industry: "Conglomerate", summary: "Legal flagged that competitor may have seen our pricing deck. Restrict distribution.", fields: { legal_ticket: "LEG-4421", status: "under review" }, visibility: "restricted", createdAt: h(10), source: "memo" },
-  { title: "Hooli — expansion to EU", client: "Hooli", industry: "Tech", summary: "Expanding to Germany + France. Wants localized onboarding.", fields: { regions: "DE, FR", timeline: "Q3 2026" }, visibility: "internal", createdAt: h(6), source: "audio" },
-  { title: "Pied Piper — new logo win", client: "Pied Piper", industry: "Tech", summary: "Closed $220K ARR. OK to announce publicly next week.", visibility: "public", createdAt: h(72), source: "manual" },
+  { name: "Tanaka Hiroshi", stageName: "HIRO", age: 28, gender: "Male", status: "available", company: "Stardust Promotion", category: "Actor", skills: ["Action", "Drama", "Voice Acting"], fields: { height: "178cm", languages: "Japanese, English", experience: "8 years" }, visibility: "public", createdAt: h(1), source: "manual", owner: "yuki@hit-talent.co" },
+  { name: "Suzuki Aoi", stageName: "AOI", age: 24, gender: "Female", status: "on-set", currentProject: "Tokyo Nights (Netflix)", company: "Amuse Inc.", category: "Actress", skills: ["Drama", "Romance", "Musical"], fields: { height: "165cm", languages: "Japanese", shooting_until: "2026-05-20" }, visibility: "public", createdAt: h(3), source: "teams", owner: "kenji@hit-talent.co" },
+  { name: "Watanabe Kenji", stageName: "KEN", age: 35, gender: "Male", status: "unavailable", currentProject: "Personal leave — burnout recovery", company: "Oscar Promotion", category: "Actor", skills: ["Thriller", "Action", "Period Drama"], fields: { return_date: "2026-06-01", agent_note: "Do NOT pitch new projects until cleared", medical: "confidential" }, visibility: "restricted", createdAt: h(6), source: "memo", owner: "mika@hit-talent.co" },
+  { name: "Yamamoto Sakura", stageName: "SAKURA", age: 22, gender: "Female", status: "available", company: "Sony Music Artists", category: "Model / Actress", skills: ["Fashion", "Commercial", "Variety Show"], fields: { height: "170cm", instagram: "@sakura_official (1.2M)", rate: "Premium tier" }, visibility: "public", createdAt: h(0.5), source: "manual" },
+  { name: "Nakamura Ren", stageName: "REN", age: 31, gender: "Male", status: "on-set", currentProject: "Samurai Legacy (Toho Film)", company: "Top Coat", category: "Actor", skills: ["Period Drama", "Action", "Sword Fighting"], fields: { height: "182cm", wrap_date: "2026-04-30", next_available: "2026-05-05" }, visibility: "internal", createdAt: h(12), source: "teams", owner: "yuki@hit-talent.co" },
+  { name: "Kobayashi Mei", stageName: "MEI", age: 27, gender: "Female", status: "on-hold", currentProject: "Contract renegotiation with Fuji TV", company: "Horipro", category: "Actress", skills: ["Comedy", "Drama", "Hosting"], fields: { contract_status: "Under legal review", hold_reason: "Exclusivity clause dispute", lawyer: "Tanaka & Associates" }, visibility: "restricted", createdAt: h(8), source: "memo", owner: "mika@hit-talent.co" },
+  { name: "Ito Yuto", stageName: "YUTO", age: 20, gender: "Male", status: "available", company: "Johnny & Associates", category: "Actor / Idol", skills: ["Musical", "Dance", "Variety"], fields: { height: "175cm", fanbase: "Large (Gen Z)", debut: "2024" }, visibility: "internal", createdAt: h(2), source: "manual", owner: "kenji@hit-talent.co" },
+  { name: "Takahashi Rina", stageName: "RINA", age: 29, gender: "Female", status: "on-set", currentProject: "Horizon Zero (Amazon Prime)", company: "Stardust Promotion", category: "Actress", skills: ["Sci-Fi", "Action", "English-fluent roles"], fields: { height: "168cm", languages: "Japanese, English, French", location: "Vancouver (shooting)", return: "2026-05-15" }, visibility: "public", createdAt: h(24), source: "teams" },
+  { name: "Sato Daiki", stageName: "DAIKI", age: 40, gender: "Male", status: "available", company: "Ken-On", category: "Actor", skills: ["Drama", "Executive roles", "Narration"], fields: { height: "176cm", awards: "Japan Academy Award 2024", rate: "A-list" }, visibility: "public", createdAt: h(4), source: "manual", owner: "yuki@hit-talent.co" },
+  { name: "Fujimoto Hana", stageName: "HANA", age: 19, gender: "Female", status: "unavailable", currentProject: "University exams — hiatus until June", company: "LDH Japan", category: "Model / Actress", skills: ["Fashion", "Youth Drama", "Social Media"], fields: { return_date: "2026-06-15", note: "Manager approved hiatus", followers: "800K TikTok" }, visibility: "internal", createdAt: h(48), source: "memo" },
 ];
 
-const d = (days) => now - days * 86400_000;
 const proposals = [
-  { client: "Acme Corp", industry: "Retail", title: "Warehouse automation v1", date: d(120), outcome: "won" },
-  { client: "Acme Corp", industry: "Retail", title: "POS modernization", date: d(300), outcome: "lost" },
-  { client: "Globex", industry: "Manufacturing", title: "IoT monitoring", date: d(400), outcome: "won" },
-  { client: "Hooli", industry: "Tech", title: "Data platform", date: d(60), outcome: "pending" },
-  { client: "Initech", industry: "Finance", title: "Risk dashboard", date: d(200), outcome: "won" },
-  { client: "Umbrella Health", industry: "Healthcare", title: "Patient intake AI", date: d(15), outcome: "pending" },
+  { projectName: "Tokyo Nights", productionCompany: "Netflix Japan", type: "tv", talentAssigned: "Suzuki Aoi", startDate: d(30), endDate: fd(40), outcome: "active" },
+  { projectName: "Samurai Legacy", productionCompany: "Toho Studios", type: "film", talentAssigned: "Nakamura Ren", startDate: d(60), endDate: fd(20), outcome: "active" },
+  { projectName: "Horizon Zero", productionCompany: "Amazon Studios", type: "tv", talentAssigned: "Takahashi Rina", startDate: d(45), endDate: fd(35), outcome: "active" },
+  { projectName: "Suntory Premium Malt's CM", productionCompany: "Dentsu", type: "commercial", talentAssigned: "Sato Daiki", startDate: d(90), endDate: d(80), outcome: "completed" },
+  { projectName: "Uniqlo Spring Campaign", productionCompany: "Hakuhodo", type: "commercial", talentAssigned: "Yamamoto Sakura", startDate: d(20), endDate: d(5), outcome: "completed" },
+  { projectName: "Tokyo Fashion Week 2026", productionCompany: "CFDT", type: "event", talentAssigned: "Yamamoto Sakura", startDate: fd(30), outcome: "negotiating" },
+  { projectName: "Eternal Bloom", productionCompany: "Shochiku", type: "film", talentAssigned: "Tanaka Hiroshi", startDate: fd(14), outcome: "negotiating" },
+  { projectName: "NHK Taiga Drama 2027", productionCompany: "NHK", type: "tv", talentAssigned: "Sato Daiki", startDate: fd(90), outcome: "negotiating" },
+  { projectName: "Shiseido Global Face", productionCompany: "Shiseido", type: "modeling", talentAssigned: "Takahashi Rina", startDate: fd(10), outcome: "negotiating" },
 ];
 
 async function post(path, body) {
@@ -31,4 +37,4 @@ async function post(path, body) {
 
 for (const e of entries) { await post("entries", e); process.stdout.write("."); }
 for (const p of proposals) { await post("proposals", p); process.stdout.write("."); }
-console.log(`\nSeeded ${entries.length} entries + ${proposals.length} proposals`);
+console.log(`\nSeeded ${entries.length} talent + ${proposals.length} projects`);

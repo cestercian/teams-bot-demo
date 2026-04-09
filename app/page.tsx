@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { ref, onValue, push, set, remove } from "firebase/database";
 import { getFirebase } from "@/lib/firebase";
-import { Entry, Proposal, Role, Visibility, canSee } from "@/lib/types";
+import { Entry, Proposal, Role, Visibility, TalentStatus, canSee, STATUS_META } from "@/lib/types";
 import { SEED_ENTRIES, SEED_PROPOSALS } from "@/lib/seed";
-import { Lang, t, ENTRY_TRANSLATIONS, PROPOSAL_TRANSLATIONS } from "@/lib/i18n";
+import { Lang, t, TALENT_JA, PROJECT_JA } from "@/lib/i18n";
 
 const VIS_META: Record<Visibility, { dot: string; ring: string; text: string; bg: string }> = {
   public: { dot: "bg-emerald-400", ring: "ring-emerald-500/30", text: "text-emerald-300", bg: "bg-emerald-500/10" },
@@ -13,7 +13,14 @@ const VIS_META: Record<Visibility, { dot: string; ring: string; text: string; bg
   restricted: { dot: "bg-rose-400", ring: "ring-rose-500/30", text: "text-rose-300", bg: "bg-rose-500/10" },
 };
 
-type Tab = "entries" | "analytics";
+const STATUS_COLORS: Record<TalentStatus, { dot: string; bg: string; text: string }> = {
+  available: { dot: "bg-emerald-400", bg: "bg-emerald-500/10", text: "text-emerald-300" },
+  "on-set": { dot: "bg-blue-400", bg: "bg-blue-500/10", text: "text-blue-300" },
+  unavailable: { dot: "bg-rose-400", bg: "bg-rose-500/10", text: "text-rose-300" },
+  "on-hold": { dot: "bg-amber-400", bg: "bg-amber-500/10", text: "text-amber-300" },
+};
+
+type Tab = "talent" | "projects";
 
 export default function Page() {
   const [role, setRole] = useState<Role>("admin");
@@ -23,8 +30,9 @@ export default function Page() {
   const [connected, setConnected] = useState(false);
   const [filter, setFilter] = useState("");
   const [showForm, setShowForm] = useState(false);
-  const [tab, setTab] = useState<Tab>("entries");
+  const [tab, setTab] = useState<Tab>("talent");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<TalentStatus | "all">("all");
 
   useEffect(() => {
     const { db } = getFirebase();
@@ -47,26 +55,24 @@ export default function Page() {
   const visible = useMemo(
     () => entries.filter((e) => {
       if (!canSee(role, e.visibility)) return false;
+      if (statusFilter !== "all" && e.status !== statusFilter) return false;
       if (!filter) return true;
       const q = filter.toLowerCase();
-      const eTr = lang === "ja" ? ENTRY_TRANSLATIONS[e.title] : null;
+      const ja = lang === "ja" ? TALENT_JA[e.name] : null;
       return (
-        e.title.toLowerCase().includes(q) || e.client.toLowerCase().includes(q) || e.industry.toLowerCase().includes(q) ||
-        (eTr && (eTr.title.includes(q) || eTr.client.includes(q) || eTr.industry.includes(q)))
+        e.name?.toLowerCase().includes(q) || e.stageName?.toLowerCase().includes(q) ||
+        e.company?.toLowerCase().includes(q) || e.category?.toLowerCase().includes(q) ||
+        (ja && (ja.name.includes(q) || ja.company.includes(q) || ja.category.includes(q)))
       );
     }),
-    [entries, role, filter, lang]
+    [entries, role, filter, lang, statusFilter]
   );
 
-  const byClient = useMemo(() => {
-    const m: Record<string, { total: number; won: number; lost: number; pending: number }> = {};
-    proposals.forEach((p) => {
-      if (!m[p.client]) m[p.client] = { total: 0, won: 0, lost: 0, pending: 0 };
-      m[p.client].total++;
-      m[p.client][p.outcome]++;
-    });
-    return Object.entries(m).sort((a, b) => b[1].total - a[1].total);
-  }, [proposals]);
+  const statusCounts = useMemo(() => {
+    const m: Record<string, number> = { available: 0, "on-set": 0, unavailable: 0, "on-hold": 0 };
+    entries.forEach((e) => { if (e.status) m[e.status] = (m[e.status] || 0) + 1; });
+    return m;
+  }, [entries]);
 
   async function seed() {
     const { db } = getFirebase();
@@ -87,10 +93,11 @@ export default function Page() {
     const { db } = getFirebase();
     if (!db) return alert("Firebase not configured.");
     const entry: Omit<Entry, "id"> = {
-      title: String(form.get("title") || ""),
-      client: String(form.get("client") || ""),
-      industry: String(form.get("industry") || ""),
-      summary: String(form.get("summary") || ""),
+      name: String(form.get("name") || ""),
+      stageName: String(form.get("stageName") || ""),
+      company: String(form.get("company") || ""),
+      category: String(form.get("category") || ""),
+      status: (form.get("status") as TalentStatus) || "available",
       visibility: (form.get("visibility") as Visibility) || "internal",
       createdAt: Date.now(),
       source: "manual",
@@ -101,18 +108,27 @@ export default function Page() {
 
   const hiddenCount = entries.length - visible.length;
 
-  function locEntry(e: Entry) {
-    if (lang === "en") return e;
-    const tr = ENTRY_TRANSLATIONS[e.title];
-    if (!tr) return e;
-    return { ...e, title: tr.title, client: tr.client, industry: tr.industry, summary: tr.summary, fields: tr.fields || e.fields };
+  function locTalent(e: Entry) {
+    if (lang === "en" || !e.name) return e;
+    const ja = TALENT_JA[e.name];
+    if (!ja) return e;
+    return {
+      ...e,
+      name: ja.name,
+      stageName: ja.stageName || e.stageName,
+      company: ja.company,
+      category: ja.category,
+      currentProject: ja.currentProject || e.currentProject,
+      skills: ja.skills || e.skills,
+      fields: ja.fields || e.fields,
+    };
   }
 
-  function locProposal(p: Proposal) {
-    if (lang === "en") return p;
-    const tr = PROPOSAL_TRANSLATIONS[p.title];
-    if (!tr) return p;
-    return { ...p, title: tr.title, client: tr.client, industry: tr.industry };
+  function locProject(p: Proposal) {
+    if (lang === "en" || !p.projectName) return p;
+    const ja = PROJECT_JA[p.projectName];
+    if (!ja) return p;
+    return { ...p, projectName: ja.projectName, productionCompany: ja.productionCompany };
   }
 
   return (
@@ -126,20 +142,33 @@ export default function Page() {
           {!sidebarCollapsed && (
             <div className="min-w-0">
               <div className="font-semibold text-sm leading-tight truncate">{t("appName", lang) as string}</div>
-              <div className="text-[10px] text-neutral-500 leading-tight">Sample DB</div>
+              <div className="text-[10px] text-neutral-500 leading-tight">{lang === "en" ? "Talent Mgmt" : "タレント管理"}</div>
             </div>
           )}
         </div>
 
         <nav className="flex-1 p-2 space-y-0.5">
-          <SidebarBtn icon="grid" label={t("dashboard", lang) as string} active={tab === "entries"} collapsed={sidebarCollapsed} onClick={() => setTab("entries")} />
-          <SidebarBtn icon="chart" label={t("analytics", lang) as string} active={tab === "analytics"} collapsed={sidebarCollapsed} onClick={() => setTab("analytics")} />
+          <SidebarBtn icon="people" label={t("talent", lang) as string} active={tab === "talent"} collapsed={sidebarCollapsed} onClick={() => setTab("talent")} />
+          <SidebarBtn icon="film" label={t("projects", lang) as string} active={tab === "projects"} collapsed={sidebarCollapsed} onClick={() => setTab("projects")} />
         </nav>
 
-        <div className="p-2 border-t border-[var(--border)] space-y-1">
+        {/* Status legend in sidebar */}
+        {!sidebarCollapsed && (
+          <div className="px-3 pb-3">
+            <div className="text-[9px] text-neutral-600 uppercase tracking-wider mb-2">{t("availability", lang) as string}</div>
+            {(["available", "on-set", "on-hold", "unavailable"] as TalentStatus[]).map((s) => (
+              <div key={s} className="flex items-center gap-2 py-0.5">
+                <span className={`w-1.5 h-1.5 rounded-full ${STATUS_COLORS[s].dot}`} />
+                <span className="text-[10px] text-neutral-400">{t(s, lang) as string}</span>
+                <span className="text-[10px] text-neutral-600 ml-auto">{statusCounts[s] || 0}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="p-2 border-t border-[var(--border)]">
           <button onClick={() => setSidebarCollapsed((s) => !s)} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-neutral-500 hover:text-neutral-300 hover:bg-white/5 text-xs transition">
             <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d={sidebarCollapsed ? "M13 5l7 7-7 7M5 5l7 7-7 7" : "M11 19l-7-7 7-7M19 19l-7-7 7-7"} /></svg>
-            {!sidebarCollapsed && <span>Collapse</span>}
           </button>
         </div>
       </aside>
@@ -149,21 +178,19 @@ export default function Page() {
         {/* Top bar */}
         <header className="h-14 flex items-center justify-between px-6 border-b border-[var(--border)] bg-[var(--sidebar)]/60 glass flex-shrink-0">
           <div className="flex items-center gap-3">
-            <h2 className="font-medium text-sm">{tab === "entries" ? t("entries", lang) as string : t("analytics", lang) as string}</h2>
+            <h2 className="font-medium text-sm">{tab === "talent" ? t("talent", lang) as string : t("projects", lang) as string}</h2>
             <div className={`text-[10px] px-2 py-0.5 rounded-full ring-1 flex items-center gap-1.5 ${connected ? "ring-emerald-500/40 text-emerald-300 bg-emerald-500/10" : "ring-rose-500/40 text-rose-300 bg-rose-500/10"}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${connected ? "bg-emerald-400 animate-pulse-dot" : "bg-rose-400"}`} />
               {connected ? t("live", lang) as string : t("notConfigured", lang) as string}
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {/* Language toggle */}
             <button
               onClick={() => setLang((l) => (l === "en" ? "ja" : "en"))}
               className="px-3 py-1.5 text-xs rounded-lg border border-[var(--border)] hover:border-indigo-500/50 hover:bg-indigo-500/10 transition font-medium"
             >
               {lang === "en" ? "JP" : "EN"}
             </button>
-            {/* Role switcher */}
             <div className="flex bg-[var(--card)] border border-[var(--border)] rounded-lg p-0.5">
               {(["sales", "manager", "admin"] as Role[]).map((r) => (
                 <button
@@ -180,16 +207,18 @@ export default function Page() {
 
         {/* Page body */}
         <main className="flex-1 overflow-auto p-6">
-          {tab === "entries" ? (
-            <EntriesView
+          {tab === "talent" ? (
+            <TalentView
               lang={lang} role={role} entries={entries} visible={visible}
               hiddenCount={hiddenCount} filter={filter} setFilter={setFilter}
+              statusFilter={statusFilter} setStatusFilter={setStatusFilter}
               showForm={showForm} setShowForm={setShowForm}
               seed={seed} wipe={wipe} addEntry={addEntry}
-              locEntry={locEntry} byClient={byClient} proposals={proposals} locProposal={locProposal}
+              locTalent={locTalent} statusCounts={statusCounts}
+              proposals={proposals} locProject={locProject}
             />
           ) : (
-            <AnalyticsView lang={lang} entries={entries} proposals={proposals} byClient={byClient} locProposal={locProposal} />
+            <ProjectsView lang={lang} proposals={proposals} locProject={locProject} />
           )}
         </main>
       </div>
@@ -197,34 +226,48 @@ export default function Page() {
   );
 }
 
-/* ---------- Entries tab ---------- */
+/* ---------- Talent tab ---------- */
 
-function EntriesView({ lang, role, entries, visible, hiddenCount, filter, setFilter, showForm, setShowForm, seed, wipe, addEntry, locEntry, byClient, proposals, locProposal }: {
+function TalentView({ lang, role, entries, visible, hiddenCount, filter, setFilter, statusFilter, setStatusFilter, showForm, setShowForm, seed, wipe, addEntry, locTalent, statusCounts, proposals, locProject }: {
   lang: Lang; role: Role; entries: Entry[]; visible: Entry[]; hiddenCount: number; filter: string; setFilter: (v: string) => void;
+  statusFilter: TalentStatus | "all"; setStatusFilter: (v: TalentStatus | "all") => void;
   showForm: boolean; setShowForm: (v: boolean | ((s: boolean) => boolean)) => void; seed: () => void; wipe: () => void; addEntry: (f: FormData) => void;
-  locEntry: (e: Entry) => Entry; byClient: [string, { total: number; won: number; lost: number; pending: number }][];
-  proposals: Proposal[]; locProposal: (p: Proposal) => Proposal;
+  locTalent: (e: Entry) => Entry; statusCounts: Record<string, number>;
+  proposals: Proposal[]; locProject: (p: Proposal) => Proposal;
 }) {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Stat cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard label={t("totalEntries", lang) as string} value={entries.length} color="indigo" />
-        <StatCard label={t("visibleEntries", lang) as string} value={visible.length} color="emerald" />
-        <StatCard label={t("hiddenEntries", lang) as string} value={hiddenCount} color="amber" />
-        <StatCard label={t("proposals", lang) as string} value={proposals.length} color="purple" />
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <StatCard label={t("totalTalent", lang) as string} value={entries.length} color="indigo" />
+        <StatCard label={t("available", lang) as string} value={statusCounts.available || 0} color="emerald" />
+        <StatCard label={t("on-set", lang) as string} value={statusCounts["on-set"] || 0} color="blue" />
+        <StatCard label={t("on-hold", lang) as string} value={statusCounts["on-hold"] || 0} color="amber" />
+        <StatCard label={t("unavailable", lang) as string} value={statusCounts.unavailable || 0} color="rose" />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
-        {/* Entry list */}
+        {/* Talent list */}
         <div className="xl:col-span-3 space-y-3">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder={t("search", lang) as string}
-              className="flex-1 bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 transition placeholder:text-neutral-600"
+              className="flex-1 min-w-[200px] bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 transition placeholder:text-neutral-600"
             />
+            {/* Status filter pills */}
+            <div className="flex bg-[var(--card)] border border-[var(--border)] rounded-lg p-0.5">
+              {(["all", "available", "on-set", "on-hold", "unavailable"] as const).map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setStatusFilter(s)}
+                  className={`px-2 py-1 text-[10px] font-medium rounded-md transition ${statusFilter === s ? "bg-white/10 text-white" : "text-neutral-500 hover:text-neutral-300"}`}
+                >
+                  {s === "all" ? (lang === "en" ? "All" : "全て") : t(s, lang) as string}
+                </button>
+              ))}
+            </div>
             <button onClick={() => setShowForm((s: boolean) => !s)} className="px-3 py-2 text-xs bg-indigo-600 hover:bg-indigo-500 rounded-lg font-medium transition">
               {t("newEntry", lang) as string}
             </button>
@@ -236,22 +279,7 @@ function EntriesView({ lang, role, entries, visible, hiddenCount, filter, setFil
             </button>
           </div>
 
-          {showForm && (
-            <form action={addEntry} className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 desktop-shadow animate-fade-in">
-              <div className="grid grid-cols-2 gap-3">
-                <input name="title" required placeholder={t("title", lang) as string} className="col-span-2 bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
-                <input name="client" required placeholder={t("client", lang) as string} className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
-                <input name="industry" required placeholder={t("industry", lang) as string} className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
-                <textarea name="summary" required placeholder={t("summary", lang) as string} className="col-span-2 bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm h-20 focus:outline-none focus:border-indigo-500 resize-none" />
-                <select name="visibility" className="col-span-2 bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm">
-                  <option value="public">{t("public", lang) as string}</option>
-                  <option value="internal">{t("internal", lang) as string}</option>
-                  <option value="restricted">{t("restricted", lang) as string}</option>
-                </select>
-              </div>
-              <button className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg font-medium text-sm transition">{t("saveEntry", lang) as string}</button>
-            </form>
-          )}
+          {showForm && <TalentForm lang={lang} addEntry={addEntry} />}
 
           <div className="space-y-2">
             {visible.length === 0 && (
@@ -261,7 +289,7 @@ function EntriesView({ lang, role, entries, visible, hiddenCount, filter, setFil
             )}
             {visible.map((e, i) => (
               <div key={e.id} className="animate-fade-in" style={{ animationDelay: `${i * 30}ms` }}>
-                <EntryCard entry={locEntry(e)} lang={lang} role={role} />
+                <TalentCard entry={locTalent(e)} lang={lang} role={role} />
               </div>
             ))}
             {hiddenCount > 0 && (
@@ -282,28 +310,31 @@ function EntriesView({ lang, role, entries, visible, hiddenCount, filter, setFil
               <RoleRow color="rose" label={t("admin", lang) as string} desc={t("adminDesc", lang) as string} />
             </div>
           </div>
+
           <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 desktop-shadow">
-            <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-3">{t("proposals", lang) as string}</h3>
-            {byClient.length === 0 ? (
-              <p className="text-xs text-neutral-600">{t("noProposals", lang) as string}</p>
+            <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-3">{t("projects", lang) as string}</h3>
+            {proposals.length === 0 ? (
+              <p className="text-xs text-neutral-600">{t("noProjects", lang) as string}</p>
             ) : (
-              <div className="space-y-2.5">
-                {byClient.map(([client, stats]) => (
-                  <div key={client}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-neutral-300">{lang === "ja" ? (PROPOSAL_TRANSLATIONS[Object.keys(PROPOSAL_TRANSLATIONS).find(k => PROPOSAL_TRANSLATIONS[k].client === client) || ""]?.client || client) : client}</span>
-                      <span className="text-[10px] text-neutral-500">{(t("proposalCount", lang) as (n: number) => string)(stats.total)}</span>
+              <div className="space-y-2">
+                {proposals.slice(0, 6).map((p) => {
+                  const lp = locProject(p);
+                  const outMeta = p.outcome === "active" ? "text-blue-300 bg-blue-500/10" : p.outcome === "completed" ? "text-emerald-300 bg-emerald-500/10" : "text-amber-300 bg-amber-500/10";
+                  return (
+                    <div key={p.id} className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs text-neutral-300 truncate">{lp.projectName}</div>
+                        <div className="text-[10px] text-neutral-600">{lp.productionCompany}</div>
+                      </div>
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium flex-shrink-0 ${outMeta}`}>{t(p.outcome, lang) as string}</span>
                     </div>
-                    <div className="flex gap-1 mt-1">
-                      {stats.won > 0 && <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/20">{t("won", lang) as string} {stats.won}</span>}
-                      {stats.lost > 0 && <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 ring-1 ring-rose-500/20">{t("lost", lang) as string} {stats.lost}</span>}
-                      {stats.pending > 0 && <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/20">{t("pending", lang) as string} {stats.pending}</span>}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
+                {proposals.length > 6 && <div className="text-[10px] text-neutral-600 text-center">+{proposals.length - 6} more</div>}
               </div>
             )}
           </div>
+
           <div className="bg-indigo-500/5 border border-indigo-500/20 rounded-xl p-4">
             <h3 className="text-xs font-semibold text-indigo-300 mb-2">{t("demoTip", lang) as string}</h3>
             <p className="text-[11px] text-indigo-200/60 leading-relaxed">{t("demoTipText", lang) as string}</p>
@@ -314,127 +345,102 @@ function EntriesView({ lang, role, entries, visible, hiddenCount, filter, setFil
   );
 }
 
-/* ---------- Analytics tab ---------- */
+/* ---------- Projects tab ---------- */
 
-function AnalyticsView({ lang, entries, proposals, byClient, locProposal }: {
-  lang: Lang; entries: Entry[]; proposals: Proposal[];
-  byClient: [string, { total: number; won: number; lost: number; pending: number }][];
-  locProposal: (p: Proposal) => Proposal;
+function ProjectsView({ lang, proposals, locProject }: {
+  lang: Lang; proposals: Proposal[]; locProject: (p: Proposal) => Proposal;
 }) {
-  const byIndustry = useMemo(() => {
+  const byType = useMemo(() => {
     const m: Record<string, number> = {};
-    entries.forEach((e) => {
-      const ind = lang === "ja" ? (ENTRY_TRANSLATIONS[e.title]?.industry || e.industry) : e.industry;
-      m[ind] = (m[ind] || 0) + 1;
-    });
+    proposals.forEach((p) => { if (p.type) m[p.type] = (m[p.type] || 0) + 1; });
     return Object.entries(m).sort((a, b) => b[1] - a[1]);
-  }, [entries, lang]);
+  }, [proposals]);
 
-  const byVis = useMemo(() => {
-    const m: Record<Visibility, number> = { public: 0, internal: 0, restricted: 0 };
-    entries.forEach((e) => m[e.visibility]++);
+  const byOutcome = useMemo(() => {
+    const m: Record<string, number> = { active: 0, completed: 0, negotiating: 0 };
+    proposals.forEach((p) => { if (p.outcome) m[p.outcome]++; });
     return m;
-  }, [entries]);
+  }, [proposals]);
 
-  const total = entries.length || 1;
+  const total = proposals.length || 1;
 
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Visibility breakdown */}
+        <StatCard label={lang === "en" ? "Active" : "進行中"} value={byOutcome.active} color="blue" />
+        <StatCard label={lang === "en" ? "Completed" : "完了"} value={byOutcome.completed} color="emerald" />
+        <StatCard label={lang === "en" ? "Negotiating" : "交渉中"} value={byOutcome.negotiating} color="amber" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* By type */}
         <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 desktop-shadow">
-          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-4">{lang === "en" ? "Visibility Breakdown" : "公開レベル内訳"}</h3>
+          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-4">{t("type", lang) as string}</h3>
           <div className="space-y-3">
-            {(["public", "internal", "restricted"] as Visibility[]).map((v) => (
-              <div key={v}>
+            {byType.map(([tp, n]) => (
+              <div key={tp}>
                 <div className="flex items-center justify-between text-xs mb-1">
-                  <span className={VIS_META[v].text}>{t(v, lang) as string}</span>
-                  <span className="text-neutral-500">{byVis[v]}</span>
+                  <span className="text-neutral-300">{t(tp as "film" | "tv" | "commercial" | "event" | "modeling", lang) as string}</span>
+                  <span className="text-neutral-500">{n}</span>
                 </div>
                 <div className="h-1.5 bg-neutral-800 rounded-full overflow-hidden">
-                  <div className={`h-full rounded-full transition-all duration-500 ${VIS_META[v].dot}`} style={{ width: `${(byVis[v] / total) * 100}%` }} />
+                  <div className="h-full bg-indigo-500 rounded-full transition-all duration-500" style={{ width: `${(n / total) * 100}%` }} />
                 </div>
               </div>
             ))}
           </div>
         </div>
 
-        {/* By industry */}
-        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 desktop-shadow">
-          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-4">{lang === "en" ? "By Industry" : "業種別"}</h3>
-          {byIndustry.length === 0 ? (
-            <p className="text-xs text-neutral-600">{lang === "en" ? "No data." : "データなし"}</p>
-          ) : (
-            <div className="space-y-2.5">
-              {byIndustry.map(([ind, n]) => (
-                <div key={ind} className="flex items-center justify-between">
-                  <span className="text-xs text-neutral-300">{ind}</span>
-                  <div className="flex items-center gap-2">
-                    <div className="w-16 h-1.5 bg-neutral-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${(n / total) * 100}%` }} />
-                    </div>
-                    <span className="text-[10px] text-neutral-500 w-4 text-right">{n}</span>
+        {/* By outcome */}
+        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 desktop-shadow lg:col-span-2">
+          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-4">{t("status", lang) as string}</h3>
+          <div className="flex gap-4 items-end h-32">
+            {(["active", "completed", "negotiating"] as const).map((o) => {
+              const h = (byOutcome[o] / total) * 100;
+              const colors = { active: "bg-blue-500", completed: "bg-emerald-500", negotiating: "bg-amber-500" };
+              return (
+                <div key={o} className="flex-1 flex flex-col items-center gap-1">
+                  <span className="text-xs text-neutral-400">{byOutcome[o]}</span>
+                  <div className="w-full bg-neutral-800 rounded-t-lg overflow-hidden relative" style={{ height: `${Math.max(h, 8)}%` }}>
+                    <div className={`absolute inset-0 ${colors[o]} rounded-t-lg opacity-60`} />
                   </div>
+                  <span className="text-[10px] text-neutral-500">{t(o, lang) as string}</span>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Client proposals */}
-        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 desktop-shadow">
-          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-4">{t("proposals", lang) as string}</h3>
-          {byClient.length === 0 ? (
-            <p className="text-xs text-neutral-600">{t("noProposals", lang) as string}</p>
-          ) : (
-            <div className="space-y-2.5">
-              {byClient.map(([client, s]) => (
-                <div key={client} className="flex items-center justify-between text-xs">
-                  <span className="text-neutral-300">{lang === "ja" ? (PROPOSAL_TRANSLATIONS[Object.keys(PROPOSAL_TRANSLATIONS).find(k => PROPOSAL_TRANSLATIONS[k].client === client) || ""]?.client || client) : client}</span>
-                  <div className="flex gap-1">
-                    <span className="text-emerald-400">{s.won}W</span>
-                    <span className="text-rose-400">{s.lost}L</span>
-                    <span className="text-amber-400">{s.pending}P</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Proposal table */}
+      {/* Full table */}
       <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl desktop-shadow overflow-hidden">
         <div className="px-5 py-3 border-b border-[var(--border)]">
-          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">{lang === "en" ? "All Proposals" : "全提案一覧"}</h3>
+          <h3 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">{t("allProjects", lang) as string}</h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-[var(--border)] text-neutral-500">
-                <th className="text-left px-5 py-2.5 font-medium">{t("title", lang) as string}</th>
-                <th className="text-left px-5 py-2.5 font-medium">{t("client", lang) as string}</th>
-                <th className="text-left px-5 py-2.5 font-medium">{t("industry", lang) as string}</th>
-                <th className="text-left px-5 py-2.5 font-medium">{lang === "en" ? "Outcome" : "結果"}</th>
-                <th className="text-left px-5 py-2.5 font-medium">{lang === "en" ? "Date" : "日付"}</th>
+                <th className="text-left px-5 py-2.5 font-medium">{lang === "en" ? "Project" : "プロジェクト"}</th>
+                <th className="text-left px-5 py-2.5 font-medium">{t("productionCo", lang) as string}</th>
+                <th className="text-left px-5 py-2.5 font-medium">{t("type", lang) as string}</th>
+                <th className="text-left px-5 py-2.5 font-medium">{t("talentAssigned", lang) as string}</th>
+                <th className="text-left px-5 py-2.5 font-medium">{t("status", lang) as string}</th>
+                <th className="text-left px-5 py-2.5 font-medium">{t("startDate", lang) as string}</th>
               </tr>
             </thead>
             <tbody>
               {proposals.map((p) => {
-                const lp = locProposal(p);
+                const lp = locProject(p);
+                const outMeta = p.outcome === "active" ? "bg-blue-500/10 text-blue-300" : p.outcome === "completed" ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-300";
                 return (
                   <tr key={p.id} className="border-b border-[var(--border)]/50 hover:bg-white/[0.02] transition">
-                    <td className="px-5 py-2.5 text-neutral-200">{lp.title}</td>
-                    <td className="px-5 py-2.5 text-neutral-400">{lp.client}</td>
-                    <td className="px-5 py-2.5 text-neutral-400">{lp.industry}</td>
-                    <td className="px-5 py-2.5">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                        p.outcome === "won" ? "bg-emerald-500/10 text-emerald-300" :
-                        p.outcome === "lost" ? "bg-rose-500/10 text-rose-300" :
-                        "bg-amber-500/10 text-amber-300"
-                      }`}>{t(p.outcome, lang) as string}</span>
-                    </td>
-                    <td className="px-5 py-2.5 text-neutral-500">{new Date(p.date).toLocaleDateString(lang === "ja" ? "ja-JP" : "en-US")}</td>
+                    <td className="px-5 py-2.5 text-neutral-200 font-medium">{lp.projectName}</td>
+                    <td className="px-5 py-2.5 text-neutral-400">{lp.productionCompany}</td>
+                    <td className="px-5 py-2.5"><span className="px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-300 text-[10px]">{t(p.type as "film" | "tv" | "commercial" | "event" | "modeling", lang) as string}</span></td>
+                    <td className="px-5 py-2.5 text-neutral-300">{p.talentAssigned || "—"}</td>
+                    <td className="px-5 py-2.5"><span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${outMeta}`}>{t(p.outcome, lang) as string}</span></td>
+                    <td className="px-5 py-2.5 text-neutral-500">{new Date(p.startDate).toLocaleDateString(lang === "ja" ? "ja-JP" : "en-US")}</td>
                   </tr>
                 );
               })}
@@ -448,10 +454,100 @@ function AnalyticsView({ lang, entries, proposals, byClient, locProposal }: {
 
 /* ---------- Components ---------- */
 
+function TalentForm({ lang, addEntry }: { lang: Lang; addEntry: (f: FormData) => void }) {
+  return (
+    <form action={addEntry} className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 desktop-shadow animate-fade-in">
+      <div className="grid grid-cols-2 gap-3">
+        <input name="name" required placeholder={t("name", lang) as string} className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
+        <input name="stageName" placeholder={t("stageName", lang) as string} className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
+        <input name="company" required placeholder={t("company", lang) as string} className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
+        <input name="category" required placeholder={t("category", lang) as string} className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
+        <select name="status" className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm">
+          <option value="available">{t("available", lang) as string}</option>
+          <option value="on-set">{t("on-set", lang) as string}</option>
+          <option value="on-hold">{t("on-hold", lang) as string}</option>
+          <option value="unavailable">{t("unavailable", lang) as string}</option>
+        </select>
+        <select name="visibility" className="bg-[var(--background)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm">
+          <option value="public">{t("public", lang) as string}</option>
+          <option value="internal">{t("internal", lang) as string}</option>
+          <option value="restricted">{t("restricted", lang) as string}</option>
+        </select>
+      </div>
+      <button className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg font-medium text-sm transition">{t("saveEntry", lang) as string}</button>
+    </form>
+  );
+}
+
+function TalentCard({ entry, lang, role }: { entry: Entry; lang: Lang; role: Role }) {
+  const visMeta = VIS_META[entry.visibility];
+  const statColor = STATUS_COLORS[entry.status] || STATUS_COLORS.available;
+  const when = new Date(entry.createdAt).toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
+
+  return (
+    <div className="bg-[var(--card)] border border-[var(--border)] hover:border-neutral-600/50 rounded-xl p-4 transition desktop-shadow">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+            {/* Status badge */}
+            <span className={`inline-flex items-center gap-1.5 text-[9px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ${statColor.bg} ${statColor.text}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${statColor.dot}`} /> {t(entry.status, lang) as string}
+            </span>
+            {/* Visibility badge */}
+            <span className={`inline-flex items-center gap-1.5 text-[9px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ring-1 ${visMeta.ring} ${visMeta.bg} ${visMeta.text}`}>
+              {t(entry.visibility, lang) as string}
+            </span>
+            {entry.category && <span className="text-[9px] uppercase tracking-wider text-neutral-600 px-1.5 py-0.5 rounded bg-neutral-800/50">{entry.category}</span>}
+          </div>
+
+          <div className="flex items-baseline gap-2">
+            <h3 className="font-semibold text-sm text-neutral-100">{entry.name}</h3>
+            {entry.stageName && <span className="text-xs text-indigo-400">{entry.stageName}</span>}
+            {entry.age && <span className="text-[10px] text-neutral-600">{entry.age}{lang === "ja" ? "歳" : "y/o"}</span>}
+            {entry.gender && <span className="text-[10px] text-neutral-600">{entry.gender}</span>}
+          </div>
+          <div className="text-[11px] text-neutral-500 mt-0.5">{entry.company}</div>
+        </div>
+        <div className="text-[10px] text-neutral-600 whitespace-nowrap">{when}</div>
+      </div>
+
+      {entry.currentProject && (
+        <div className="mt-2 px-2.5 py-1.5 bg-neutral-800/40 border border-[var(--border)] rounded-lg text-xs text-neutral-300">
+          <span className="text-neutral-500">{t("currentProject", lang) as string}:</span> {entry.currentProject}
+        </div>
+      )}
+
+      {entry.skills && entry.skills.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {entry.skills.map((s) => (
+            <span key={s} className="text-[10px] bg-indigo-500/10 text-indigo-300 px-2 py-0.5 rounded-md border border-indigo-500/20">{s}</span>
+          ))}
+        </div>
+      )}
+
+      {entry.fields && Object.keys(entry.fields).length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {Object.entries(entry.fields).map(([k, v]) => (
+            <span key={k} className="text-[10px] bg-neutral-800/60 text-neutral-400 px-2 py-0.5 rounded-md border border-[var(--border)]">
+              <span className="text-neutral-600">{k}:</span> {v}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {entry.owner && (
+        <div className="text-[10px] text-neutral-700 mt-2.5">
+          {t("capturedBy", lang) as string} {entry.owner} · {t("visibleTo", lang) as string} {t(role, lang) as string}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SidebarBtn({ icon, label, active, collapsed, onClick }: { icon: string; label: string; active: boolean; collapsed: boolean; onClick: () => void }) {
   const icons: Record<string, string> = {
-    grid: "M4 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1V5zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z",
-    chart: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
+    people: "M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 7a4 4 0 100-8 4 4 0 000 8zm14 14v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75",
+    film: "M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z",
   };
   return (
     <button onClick={onClick} className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition ${active ? "bg-indigo-600/15 text-indigo-300" : "text-neutral-400 hover:text-neutral-200 hover:bg-white/5"}`}>
@@ -465,13 +561,16 @@ function StatCard({ label, value, color }: { label: string; value: number; color
   const colors: Record<string, string> = {
     indigo: "from-indigo-500/10 to-transparent border-indigo-500/20 text-indigo-300",
     emerald: "from-emerald-500/10 to-transparent border-emerald-500/20 text-emerald-300",
+    blue: "from-blue-500/10 to-transparent border-blue-500/20 text-blue-300",
     amber: "from-amber-500/10 to-transparent border-amber-500/20 text-amber-300",
+    rose: "from-rose-500/10 to-transparent border-rose-500/20 text-rose-300",
     purple: "from-purple-500/10 to-transparent border-purple-500/20 text-purple-300",
   };
+  const textColor = colors[color]?.split(" ").pop() || "text-neutral-300";
   return (
     <div className={`bg-gradient-to-br ${colors[color]} border rounded-xl p-4`}>
       <div className="text-[10px] uppercase tracking-wider text-neutral-400 mb-1">{label}</div>
-      <div className={`text-2xl font-semibold ${colors[color].split(" ").pop()}`}>{value}</div>
+      <div className={`text-2xl font-semibold ${textColor}`}>{value}</div>
     </div>
   );
 }
@@ -483,44 +582,6 @@ function RoleRow({ color, label, desc }: { color: string; label: string; desc: s
       <span className={`w-1.5 h-1.5 rounded-full ${c[color].split(" ")[1]}`} />
       <span className={`text-xs ${c[color].split(" ")[0]}`}>{label}</span>
       <span className="text-[10px] text-neutral-600 ml-auto">{desc}</span>
-    </div>
-  );
-}
-
-function EntryCard({ entry, lang, role }: { entry: Entry; lang: Lang; role: Role }) {
-  const meta = VIS_META[entry.visibility];
-  const when = new Date(entry.createdAt).toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
-  const sourceLabel = t(entry.source as "memo" | "audio" | "manual" | "teams", lang) as string;
-  return (
-    <div className="bg-[var(--card)] border border-[var(--border)] hover:border-neutral-600/50 rounded-xl p-4 transition desktop-shadow">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className={`inline-flex items-center gap-1.5 text-[9px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ring-1 ${meta.ring} ${meta.bg} ${meta.text}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} /> {t(entry.visibility, lang) as string}
-            </span>
-            <span className="text-[9px] uppercase tracking-wider text-neutral-600 px-1.5 py-0.5 rounded bg-neutral-800/50">{sourceLabel}</span>
-          </div>
-          <h3 className="font-semibold text-sm text-neutral-100 leading-snug">{entry.title}</h3>
-          <div className="text-[11px] text-neutral-500 mt-0.5">{entry.client} · {entry.industry}</div>
-        </div>
-        <div className="text-[10px] text-neutral-600 whitespace-nowrap">{when}</div>
-      </div>
-      <p className="text-[13px] text-neutral-400 mt-2.5 leading-relaxed">{entry.summary}</p>
-      {entry.fields && Object.keys(entry.fields).length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1">
-          {Object.entries(entry.fields).map(([k, v]) => (
-            <span key={k} className="text-[10px] bg-neutral-800/60 text-neutral-400 px-2 py-0.5 rounded-md border border-[var(--border)]">
-              <span className="text-neutral-600">{k}:</span> {v}
-            </span>
-          ))}
-        </div>
-      )}
-      {entry.owner && (
-        <div className="text-[10px] text-neutral-700 mt-2.5">
-          {t("capturedBy", lang) as string} {entry.owner} · {t("visibleTo", lang) as string} {t(role, lang) as string}
-        </div>
-      )}
     </div>
   );
 }
